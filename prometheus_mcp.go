@@ -60,19 +60,42 @@ func initPrometheus() error {
 	return nil
 }
 
-func queryPrometheus(ctx context.Context, endpoint, query string, start, end time.Time, step time.Duration) (interface{}, error) {
+// queryPrometheus runs a range query. Besides the summarized result it returns
+// the warnings and info annotations Prometheus attached to the response, such
+// as partial data or a rate() over a metric that is not a counter.
+func queryPrometheus(ctx context.Context, endpoint, query string, start, end time.Time, step time.Duration) (interface{}, []string, error) {
 	client, ok := promClients[endpoint]
 	if !ok {
-		return nil, fmt.Errorf("prometheus endpoint %q not configured", endpoint)
+		return nil, nil, fmt.Errorf("prometheus endpoint %q not configured", endpoint)
 	}
 
 	r := v1.Range{Start: start, End: end, Step: step}
 
-	result, _, err := client.QueryRange(ctx, query, r)
+	result, warnings, infos, err := client.QueryRange(ctx, query, r)
 	if err != nil {
-		return nil, fmt.Errorf("error querying prometheus (%s): %v", endpoint, err)
+		return nil, nil, fmt.Errorf("error querying prometheus (%s): %v", endpoint, err)
 	}
-	return summarizePromResult(result)
+	summary, err := summarizePromResult(result)
+	if err != nil {
+		return nil, nil, err
+	}
+	return summary, promNotes(warnings, infos), nil
+}
+
+// promNotes labels warnings and infos, keeping at most promMaxNotes of them.
+func promNotes(warnings v1.Warnings, infos v1.Infos) []string {
+	var notes []string
+	for _, w := range warnings {
+		notes = append(notes, "warning: "+w)
+	}
+	for _, i := range infos {
+		notes = append(notes, "info: "+i)
+	}
+	if len(notes) > promMaxNotes {
+		dropped := len(notes) - promMaxNotes
+		notes = append(notes[:promMaxNotes], fmt.Sprintf("(%d more notes not shown)", dropped))
+	}
+	return notes
 }
 
 // Range-query limits. Prometheus itself rejects more than 11,000 points per
@@ -85,6 +108,7 @@ const (
 	promMaxSeries       = 100
 	promMaxRawSamples   = 2000
 	promMaxResultBytes  = 40000
+	promMaxNotes        = 10
 	promTruncatedNotice = "result truncated — narrow the query with label matchers or aggregate (sum by, topk)"
 )
 

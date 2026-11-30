@@ -80,6 +80,7 @@ Example questions you can ask Claude:
 Execute PromQL queries for metrics analysis:
 - Range queries with customizable time windows (`start` defaults to an hour before `end`, `step` to the window / 50)
 - Capped at 11000 points per series, 100 series, 2000 raw samples and about 40 KB of JSON (`truncated: true` when cut)
+- Prometheus warnings and info annotations are returned as `notes` and appended to the text summary
 - Support for Victoria Metrics cluster mode
 
 Example requests:

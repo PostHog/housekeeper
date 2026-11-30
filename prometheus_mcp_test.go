@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/common/model"
 )
 
@@ -242,6 +243,21 @@ func TestSummarizePromResultByteCap(t *testing.T) {
 	}
 }
 
+func TestPromNotes(t *testing.T) {
+	if got := promNotes(nil, nil); got != nil {
+		t.Errorf("no annotations: got %q, want nil", got)
+	}
+	got := promNotes(v1.Warnings{"w"}, v1.Infos{"i"})
+	if want := []string{"warning: w", "info: i"}; strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	many := make(v1.Warnings, promMaxNotes+3)
+	got = promNotes(many, nil)
+	if len(got) != promMaxNotes+1 || got[promMaxNotes] != "(3 more notes not shown)" {
+		t.Errorf("capped notes = %d entries ending %q, want %d ending with the dropped count", len(got), got[len(got)-1], promMaxNotes+1)
+	}
+}
+
 // TestPrometheusToolEndToEnd calls the tool through an MCP session against a
 // fake Prometheus, covering the defaults and the per-call timeout.
 func TestPrometheusToolEndToEnd(t *testing.T) {
@@ -259,6 +275,10 @@ func TestPrometheusToolEndToEnd(t *testing.T) {
 		}
 		gotStep = r.Form.Get("step")
 		w.Header().Set("Content-Type", "application/json")
+		if r.Form.Get("query") == "annotated" {
+			_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[]},"warnings":["partial data"],"infos":["metric might not be a counter"]}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"job":"ch"},"values":[[1800000000,"1"],[1800000060,"2"]]}]}}`))
 	}))
 	defer prom.Close()
@@ -301,6 +321,14 @@ func TestPrometheusToolEndToEnd(t *testing.T) {
 	}
 	if gotStep != "72" {
 		t.Errorf("step sent = %q, want 72 (1h default window / 50)", gotStep)
+	}
+
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "prometheus_query", Arguments: map[string]any{"query": "annotated"}})
+	if err != nil || res.IsError {
+		t.Fatalf("CallTool = %+v, %v", res, err)
+	}
+	if text := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, "warning: partial data") || !strings.Contains(text, "info: metric might not be a counter") {
+		t.Errorf("summary = %q, want the warning and info notes", text)
 	}
 
 	started := time.Now()

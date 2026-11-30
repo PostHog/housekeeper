@@ -96,7 +96,7 @@ system.* tables are per-node (wrap them yourself in sql mode); replicated tables
 	defaultPromDesc := `Execute PromQL range queries against Prometheus metrics.
 
 start/end: RFC3339 UTC or relative ("-30m", "-1h"). end defaults to now(), start to 1h before end. Future timestamps are rejected. Prefer relative ("-30m") when the current time isn't known.
-step: Go duration ("30s", "1m"). Defaults to the window/50 (at least 15s); at most 11000 points per series. Results are capped at 100 series, 2000 raw samples and about 40 KB (truncated: true when cut) — aggregate high-cardinality queries.`
+step: Go duration ("30s", "1m"). Defaults to the window/50 (at least 15s); at most 11000 points per series. Results are capped at 100 series, 2000 raw samples and about 40 KB (truncated: true when cut) — aggregate high-cardinality queries. Prometheus warnings and info notes (partial data, rate() on a non-counter) follow the values.`
 	registerPrometheusTool(srv, "prometheus_query", "Query Prometheus metrics", defaultPromDesc, defaultPromEndpoint)
 
 	// Optional: in-account, Bedrock-backed agentic diagnosis tool. Only exposed
@@ -150,12 +150,15 @@ func registerPrometheusTool(srv *mcp.Server, name, title, description, endpoint 
 
 			ctx, cancel := withToolTimeout(ctx, "prometheus.query_timeout_seconds")
 			defer cancel()
-			result, err := queryPrometheus(ctx, endpoint, pa.Query, start, end, step)
+			result, notes, err := queryPrometheus(ctx, endpoint, pa.Query, start, end, step)
 			if err != nil {
 				return nil, nil, err
 			}
 
 			data := map[string]any{"result": result}
+			if len(notes) > 0 {
+				data["notes"] = notes
+			}
 
 			var summary string
 			if resultMap, ok := result.(map[string]interface{}); ok {
@@ -177,6 +180,9 @@ func registerPrometheusTool(srv *mcp.Server, name, title, description, endpoint 
 				}
 			} else {
 				summary = fmt.Sprintf("%v", result)
+			}
+			if len(notes) > 0 {
+				summary += "\n" + strings.Join(notes, "\n")
 			}
 
 			return &mcp.CallToolResult{
